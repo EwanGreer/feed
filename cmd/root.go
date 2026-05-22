@@ -10,11 +10,15 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/EwanGreer/feed/internal/config"
+	"github.com/EwanGreer/feed/internal/debug"
 	"github.com/EwanGreer/feed/internal/fetcher"
 	"github.com/EwanGreer/feed/internal/plugin"
+	"github.com/EwanGreer/feed/internal/render"
 	"github.com/EwanGreer/feed/internal/store"
 	"github.com/EwanGreer/feed/internal/tui"
 )
+
+var debugLog string
 
 var rootCmd = &cobra.Command{
 	Use:   "feed",
@@ -25,6 +29,7 @@ var rootCmd = &cobra.Command{
 func init() {
 	rootCmd.PersistentFlags().String("db", "", "path to SQLite database")
 	rootCmd.PersistentFlags().Duration("interval", 0, "default fetch interval (e.g. 30m, 1h)")
+	rootCmd.Flags().StringVar(&debugLog, "debug", "", "write debug log to file (e.g. --debug=debug.log)")
 
 	_ = viper.BindPFlag("db_path", rootCmd.PersistentFlags().Lookup("db"))
 	_ = viper.BindPFlag("default_fetch_interval", rootCmd.PersistentFlags().Lookup("interval"))
@@ -35,10 +40,20 @@ func Execute() error {
 }
 
 func runTUI(cmd *cobra.Command, args []string) error {
+	if debugLog != "" {
+		if err := debug.Init(debugLog); err != nil {
+			return fmt.Errorf("init debug log: %w", err)
+		}
+		debug.Log("feed starting with --debug=%s", debugLog)
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
+	debug.Log("config loaded: db=%s", cfg.DBPath)
+
+	render.Init()
 
 	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o755); err != nil {
 		return fmt.Errorf("create data directory: %w", err)

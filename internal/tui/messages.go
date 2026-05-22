@@ -44,3 +44,9 @@ type PluginCommandMsg struct {
 	Name string
 	Args []string
 }
+
+type ContentRenderedMsg struct {
+	Gen     uint64
+	EntryID int64
+	Content string
+}

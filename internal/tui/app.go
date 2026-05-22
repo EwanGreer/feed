@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/EwanGreer/feed/internal/config"
+	"github.com/EwanGreer/feed/internal/debug"
 	"github.com/EwanGreer/feed/internal/fetcher"
 	"github.com/EwanGreer/feed/internal/store"
 )
@@ -70,6 +71,8 @@ func (a *App) Init() tea.Cmd {
 }
 
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	debug.Log("Update: %T", msg)
+
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		a.width = msg.Width
@@ -82,6 +85,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.KeyMsg:
+		if msg.Type == tea.KeyCtrlC {
+			return a, tea.Quit
+		}
 		if a.help.Visible() {
 			if msg.String() == "?" || msg.Type == tea.KeyEsc {
 				a.help.Hide()
@@ -92,6 +98,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			var cmd tea.Cmd
 			a.command, cmd = a.command.Update(msg)
 			return a, cmd
+		}
+		if key.Matches(msg, a.keys.Quit) {
+			return a, tea.Quit
 		}
 		if key.Matches(msg, a.keys.Help) {
 			a.help.Toggle()
@@ -166,11 +175,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case openEntryMsg:
 		a.activeView = viewReader
-		a.reader.SetEntry(msg.Entry, a.entryList.feedTitle)
+		debug.Log("openEntry: id=%d title=%q content=%d bytes", msg.Entry.ID, msg.Entry.Title, len(msg.Entry.Content))
+		cmds = append(cmds, a.reader.SetEntry(msg.Entry, a.entryList.feedTitle))
 		cmds = append(cmds, a.markRead(msg.Entry.ID))
 
 	case backToEntriesMsg:
 		a.activeView = viewEntryList
+		a.reader.CancelRender()
 		cmds = append(cmds, a.loadEntries(a.entryList.feedID))
 
 	case nextEntryMsg:
@@ -178,7 +189,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		for i, e := range entries {
 			if e.ID == a.reader.entry.ID && i < len(entries)-1 {
 				next := entries[i+1]
-				a.reader.SetEntry(next, a.entryList.feedTitle)
+				cmds = append(cmds, a.reader.SetEntry(next, a.entryList.feedTitle))
 				cmds = append(cmds, a.markRead(next.ID))
 				break
 			}
@@ -189,10 +200,19 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		for i, e := range entries {
 			if e.ID == a.reader.entry.ID && i > 0 {
 				prev := entries[i-1]
-				a.reader.SetEntry(prev, a.entryList.feedTitle)
+				cmds = append(cmds, a.reader.SetEntry(prev, a.entryList.feedTitle))
 				cmds = append(cmds, a.markRead(prev.ID))
 				break
 			}
+		}
+
+	case ContentRenderedMsg:
+		debug.Log("ContentRendered: gen=%d (current=%d) entryID=%d content=%d bytes", msg.Gen, a.reader.renderGen, msg.EntryID, len(msg.Content))
+		if msg.Gen == a.reader.renderGen {
+			a.reader.ApplyContent(msg.Content)
+			debug.Log("ContentRendered: applied to viewport")
+		} else {
+			debug.Log("ContentRendered: STALE, discarded")
 		}
 
 	case refreshFeedMsg:

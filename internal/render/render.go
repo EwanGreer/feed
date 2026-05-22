@@ -7,21 +7,61 @@ import (
 
 	"github.com/charmbracelet/glamour"
 	htmltomd "github.com/JohannesKaufmann/html-to-markdown/v2"
+	"github.com/muesli/termenv"
+
+	"github.com/EwanGreer/feed/internal/debug"
 )
 
+var cachedStyleName = "dark"
+
+// Init detects the terminal background color before Bubble Tea takes over.
+// Must be called before tea.NewProgram().Run().
+func Init() {
+	if termenv.HasDarkBackground() {
+		cachedStyleName = "dark"
+	} else {
+		cachedStyleName = "light"
+	}
+	debug.Log("render.Init: detected style=%s", cachedStyleName)
+}
+
+func newRenderer(maxWidth int) (*glamour.TermRenderer, error) {
+	return glamour.NewTermRenderer(
+		glamour.WithStylePath(cachedStyleName),
+		glamour.WithWordWrap(maxWidth),
+	)
+}
+
 func HTML(htmlContent string, maxWidth int) (string, error) {
+	done := debug.Timer(fmt.Sprintf("render.HTML (%d bytes, width=%d)", len(htmlContent), maxWidth))
+	defer done()
+
+	t0 := time.Now()
 	md, err := htmltomd.ConvertString(htmlContent)
 	if err != nil {
 		return htmlContent, nil
 	}
-	return Markdown(md, maxWidth)
+	debug.Log("  html-to-md: %v (%d bytes -> %d bytes)", time.Since(t0), len(htmlContent), len(md))
+
+	t1 := time.Now()
+	renderer, err := newRenderer(maxWidth)
+	if err != nil {
+		return md, nil
+	}
+	debug.Log("  glamour init: %v", time.Since(t1))
+
+	t2 := time.Now()
+	out, err := renderer.Render(md)
+	if err != nil {
+		return md, nil
+	}
+	debug.Log("  glamour render: %v (%d bytes -> %d bytes)", time.Since(t2), len(md), len(out))
+
+	return out, nil
 }
 
 func Markdown(mdContent string, maxWidth int) (string, error) {
-	renderer, err := glamour.NewTermRenderer(
-		glamour.WithAutoStyle(),
-		glamour.WithWordWrap(maxWidth),
-	)
+	renderer, err := newRenderer(maxWidth)
 	if err != nil {
 		return mdContent, nil
 	}
@@ -33,6 +73,7 @@ func Markdown(mdContent string, maxWidth int) (string, error) {
 }
 
 func ArticleContent(content, summary string, maxWidth int) string {
+	debug.Log("ArticleContent called: content=%d bytes, summary=%d bytes", len(content), len(summary))
 	if content != "" {
 		rendered, err := HTML(content, maxWidth)
 		if err == nil {

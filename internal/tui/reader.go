@@ -3,10 +3,12 @@ package tui
 import (
 	"os/exec"
 	"runtime"
+	"time"
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/EwanGreer/feed/internal/debug"
 	"github.com/EwanGreer/feed/internal/render"
 	"github.com/EwanGreer/feed/internal/store"
 )
@@ -21,6 +23,8 @@ type Reader struct {
 	maxWidth       int
 	openBrowserCmd string
 	ready          bool
+	loading        bool
+	renderGen      uint64
 }
 
 func NewReader(keys KeyMap, maxWidth int, openBrowserCmd string) Reader {
@@ -40,23 +44,46 @@ func (m *Reader) SetSize(w, h int) {
 	}
 }
 
-func (m *Reader) SetEntry(entry store.Entry, feedTitle string) {
+func (m *Reader) SetEntry(entry store.Entry, feedTitle string) tea.Cmd {
 	m.entry = entry
 	m.feedTitle = feedTitle
-
-	contentWidth := m.maxWidth
-	if m.width < contentWidth {
-		contentWidth = m.width
-	}
-
-	header := render.ArticleHeader(entry.Title, feedTitle, entry.URL, entry.PublishedAt)
-	body := render.ArticleContent(entry.Content, entry.Summary, contentWidth)
-	content := header + "\n" + body
+	m.loading = true
+	m.renderGen++
 
 	if !m.ready {
 		m.viewport = viewport.New(m.width, m.height-2)
 		m.ready = true
 	}
+
+	maxWidth := m.maxWidth
+	width := m.width
+	gen := m.renderGen
+	debug.Log("SetEntry: gen=%d entryID=%d title=%q", gen, entry.ID, entry.Title)
+	return func() tea.Msg {
+		start := time.Now()
+		debug.Log("render goroutine started: gen=%d entryID=%d", gen, entry.ID)
+		contentWidth := maxWidth
+		if width < contentWidth {
+			contentWidth = width
+		}
+		header := render.ArticleHeader(entry.Title, feedTitle, entry.URL, entry.PublishedAt)
+		body := render.ArticleContent(entry.Content, entry.Summary, contentWidth)
+		debug.Log("render goroutine done: gen=%d entryID=%d elapsed=%v output=%d bytes", gen, entry.ID, time.Since(start), len(header)+1+len(body))
+		return ContentRenderedMsg{
+			Gen:     gen,
+			EntryID: entry.ID,
+			Content: header + "\n" + body,
+		}
+	}
+}
+
+func (m *Reader) CancelRender() {
+	m.renderGen++
+	m.loading = false
+}
+
+func (m *Reader) ApplyContent(content string) {
+	m.loading = false
 	m.viewport.SetContent(content)
 	m.viewport.GotoTop()
 }
@@ -109,7 +136,10 @@ func (m Reader) openInBrowser(url string) tea.Cmd {
 
 func (m Reader) View() string {
 	if !m.ready {
-		return "Loading..."
+		return ""
+	}
+	if m.loading {
+		return StyleSubtle.Render("  Loading article...")
 	}
 	return m.viewport.View() + "\n" +
 		StyleSubtle.Render("j/k: scroll  n/p: next/prev  o: browser  Esc: back  ?: help")
